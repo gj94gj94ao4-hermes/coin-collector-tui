@@ -1,0 +1,12 @@
+[project]
+name = "coin-collector-tui"
+version = "1.0.0"
+description = "A multiplayer coin-collecting TUI game — ARM64 friendly, zero native deps"
+requires-python = ">=3.10"
+license = "MIT"
+
+[project.scripts]
+coin-collector = "coin_collector.__main__:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
