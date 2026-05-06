@@ -6,6 +6,11 @@ import time
 from coin_collector.game import Game
 from coin_collector.constants import *
 
+# 30 FPS — smooth and flicker-free
+RENDER_INTERVAL = 1.0 / 30
+# Seconds between repeated moves when holding a key
+MOVE_REPEAT_DELAY = 0.08
+
 
 def _init_colors(stdscr: curses.window) -> None:
     curses.init_pair(COLOR_COIN, curses.COLOR_YELLOW, curses.COLOR_BLACK)
@@ -30,14 +35,16 @@ KEYMAPS: list[dict[int, tuple[int, int]]] = [
 PLAYER_COLORS = [COLOR_PLAYER, COLOR_SCORE]
 
 
-def render(stdscr: curses.window, game: Game, pickup_flashes: list[tuple[int, int, float]]) -> None:
-    """Draw the full game frame."""
-    stdscr.clear()
-
+def _render_frame(stdscr: curses.window, game: Game,
+                  pickup_flashes: list[tuple[int, int, float]],
+                  prev_cells: dict[tuple[int, int], str] | None) -> dict[tuple[int, int], str]:
+    """Render one frame. Returns cell map for dirty-checking next frame.
+    If prev_cells is None, force-draw everything."""
     max_y, max_x = stdscr.getmaxyx()
-    hud_height = 3 + len(game.players) * 2
+    hud_height = 3 + len(game.players)
+    current_cells: dict[tuple[int, int], str] = {}
 
-    # ── HUD ───────────────────────────────────────────────────
+    # ── HUD (always redraw — small and changes often) ──────────
     remaining = game.time_remaining()
     mins = int(remaining) // 60
     secs = int(remaining) % 60
@@ -49,45 +56,51 @@ def render(stdscr: curses.window, game: Game, pickup_flashes: list[tuple[int, in
     else:
         timer_color = curses.color_pair(COLOR_SCORE)
 
-    # Top border
-    stdscr.addstr(0, 0, " COIN COLLECTOR ".center(max_x, "█"), curses.color_pair(COLOR_BORDER) | curses.A_BOLD)
+    title = " COIN COLLECTOR ".center(max_x, "█")
+    stdscr.addstr(0, 0, title, curses.color_pair(COLOR_BORDER) | curses.A_BOLD)
 
-    # Timer
-    stdscr.addstr(1, 0, f"  ⏱ ", curses.color_pair(COLOR_SCORE))
+    stdscr.addstr(1, 0, "  Time: ", curses.color_pair(COLOR_SCORE))
     timer_str = f"{mins}:{secs:02d}"
-    stdscr.addstr(1, 5, timer_str, timer_color)
-    stdscr.addstr(1, 5 + len(timer_str) + 2, f"  Coins: {len(game.coins)}/{game.max_coins}", curses.color_pair(COLOR_SCORE))
+    stdscr.addstr(1, 8, timer_str, timer_color)
+    coin_info = f"  Coins: {len(game.coins)}/{game.max_coins}"
+    stdscr.addstr(1, 8 + len(timer_str) + 1, coin_info, curses.color_pair(COLOR_SCORE))
 
-    # Scores
     for i, p in enumerate(game.players):
         color = curses.color_pair(PLAYER_COLORS[i % len(PLAYER_COLORS)]) | curses.A_BOLD
         label = f"  {PLAYER_CHARS[i]} {p.name}: {p.score}"
         stdscr.addstr(2 + i, 0, label, color)
 
-    # Arena origin (offset by HUD)
     arena_y_offset = hud_height
 
-    # ── Arena ──────────────────────────────────────────────────
+    # ── Arena — only redraw changed cells ───────────────────────
     pickup_set = {(x, y) for x, y, _ in pickup_flashes}
-    pickup_time = {(x, y): t for x, y, t in pickup_flashes}
 
     for y in range(game.arena.height):
         if arena_y_offset + y >= max_y - 1:
             break
-        row = ""
         for x in range(game.arena.width):
             if x >= max_x - 1:
                 break
+
             cell = game.cell_at(x, y)
+            if (x, y) in pickup_set and cell == "empty":
+                cell = "pickup"
+            current_cells[(x, y)] = cell
+
+            # Skip if unchanged from last frame
+            if prev_cells is not None and prev_cells.get((x, y)) == cell:
+                continue
+
             if cell == "wall":
                 stdscr.addstr(arena_y_offset + y, x, WALL_CHAR, curses.color_pair(COLOR_WALL))
             elif cell.startswith("player_"):
                 idx = int(cell.split("_")[1])
-                stdscr.addstr(arena_y_offset + y, x, PLAYER_CHARS[idx],
+                ch = PLAYER_CHARS[idx] if idx < len(PLAYER_CHARS) else "?"
+                stdscr.addstr(arena_y_offset + y, x, ch,
                               curses.color_pair(PLAYER_COLORS[idx % len(PLAYER_COLORS)]) | curses.A_BOLD)
             elif cell == "coin":
                 stdscr.addstr(arena_y_offset + y, x, COIN_CHAR, curses.color_pair(COLOR_COIN) | curses.A_BOLD)
-            elif (x, y) in pickup_set:
+            elif cell == "pickup":
                 stdscr.addstr(arena_y_offset + y, x, PICKUP_EFFECT_CHAR, curses.color_pair(COLOR_PICKUP) | curses.A_BOLD)
             else:
                 stdscr.addstr(arena_y_offset + y, x, EMPTY_CHAR, curses.color_pair(COLOR_FLOOR))
@@ -98,56 +111,86 @@ def render(stdscr: curses.window, game: Game, pickup_flashes: list[tuple[int, in
         msg = f"  {winner.name} WINS with {winner.score} coins!  " if winner else "  NO WINNER  "
         cy = arena_y_offset + game.arena.height // 2 - 1
         cx = max_x // 2 - len(msg) // 2
-        if 0 <= cy < max_y and 0 <= cx < max_x:
+        if 0 <= cy < max_y - 1 and 0 <= cx and cx + len(msg) < max_x:
             stdscr.addstr(cy, cx, msg, curses.color_pair(COLOR_TIMER_CRITICAL) | curses.A_BOLD)
 
     stdscr.refresh()
-
-
-PLAYER_CHARS = ["@@", "&&"]  # 2-char wide symbols for players in arena
+    return current_cells
 
 
 def game_loop(stdscr: curses.window, game: Game) -> None:
-    """Main game loop — runs until round over or quit."""
+    """Main game loop — 30 FPS, held-key movement, dirty-cell rendering."""
     _init_colors(stdscr)
-    stdscr.nodelay(True)
-    curses.curs_set(0)
-    stdscr.timeout(50)  # 50ms tick → ~20 FPS
+
+    # Terminal setup
+    curses.noecho()        # don't echo keypresses to screen
+    curses.cbreak()        # instant key reads (no line buffering)
+    curses.curs_set(0)     # hide cursor
+    stdscr.nodelay(True)   # getch() returns immediately
+    stdscr.keypad(True)    # interpret arrow keys as KEY_UP etc.
 
     pickup_flashes: list[tuple[int, int, float]] = []
+    prev_cells: dict[tuple[int, int], str] | None = None
     last_time = time.time()
+    last_render = 0.0
+    move_timers: list[float] = [0.0] * max(len(game.players), 2)
 
     while True:
         now = time.time()
-        dt = now - last_time
+        dt = min(now - last_time, 0.1)  # cap dt to avoid jumps on lag
         last_time = now
 
-        # ── Input ──────────────────────────────────────────────
-        try:
-            key = stdscr.getch()
-        except curses.error:
-            key = -1
+        # ── Input: drain all queued keypresses ──────────────────
+        # Track which direction keys are currently held this frame
+        held_directions: dict[int, tuple[int, int]] = {}  # player_index -> (dx, dy)
 
-        if key == ord('q') or key == ord('Q') or key == 27:  # q/Q/Esc
-            return
+        while True:
+            try:
+                key = stdscr.getch()
+            except curses.error:
+                key = -1
+            if key == -1:
+                break
 
-        # Player movement
-        for pidx, keymap in enumerate(KEYMAPS):
-            if key in keymap and pidx < len(game.players):
-                dx, dy = keymap[key]
+            # Quit
+            if key == ord('q') or key == ord('Q') or key == 27:
+                return
+
+            # Check if key maps to a player direction
+            for pidx, keymap in enumerate(KEYMAPS):
+                if pidx >= len(game.players):
+                    continue
+                if key in keymap:
+                    held_directions[pidx] = keymap[key]
+
+        # ── Apply movement with cooldown (hold to keep moving) ──
+        for pidx, direction in held_directions.items():
+            move_timers[pidx] -= dt
+            if move_timers[pidx] <= 0:
+                dx, dy = direction
                 collected = game.move_player(pidx, dx, dy)
                 for coin in collected:
                     pickup_flashes.append((coin.x, coin.y, now))
+                move_timers[pidx] = MOVE_REPEAT_DELAY
 
-        # ── Update ─────────────────────────────────────────────
+        # If player released all keys, reset their cooldown immediately
+        # so the next tap responds instantly
+        for pidx in range(len(game.players)):
+            if pidx not in held_directions:
+                move_timers[pidx] = 0.0
+
+        # ── Game tick ────────────────────────────────────────────
         game.tick(dt)
 
-        # Expire pickup flashes after 0.4 seconds
+        # Expire pickup flashes
         pickup_flashes = [(x, y, t) for x, y, t in pickup_flashes if now - t < 0.4]
 
-        # ── Render ─────────────────────────────────────────────
-        render(stdscr, game, pickup_flashes)
+        # ── Render at capped frame rate ─────────────────────────
+        if now - last_render >= RENDER_INTERVAL:
+            prev_cells = _render_frame(stdscr, game, pickup_flashes, prev_cells)
+            last_render = now
 
         if game.round_over:
+            _render_frame(stdscr, game, pickup_flashes, None)
             time.sleep(3)
             return
