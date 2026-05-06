@@ -11,6 +11,9 @@ dist/
 build/
 *.egg
 
+# uv
+.venv/
+
 # IDE
 .vscode/
 .idea/

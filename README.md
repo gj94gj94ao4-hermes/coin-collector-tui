@@ -6,6 +6,7 @@ A multiplayer coin-collecting game that runs **entirely in your terminal**.
 - **TUI** — full-screen curses interface with colors
 - **1 or 2 players** — WASD + Arrow keys
 - **Tested** — 25 unit tests, headless demo, all logic verified
+- **uv** — fast Python package manager
 
 ## 🎮 Gameplay
 
@@ -29,28 +30,28 @@ A multiplayer coin-collecting game that runs **entirely in your terminal**.
 git clone https://github.com/gj94gj94ao4-hermes/coin-collector-tui.git
 cd coin-collector-tui
 
-# Install as package (optional but recommended)
-pip install .
+# Install dependencies and the game
+uv sync
 
 # Play (1 player)
-coin-collector
+uv run coin-collector
 
 # Play (2 players)
-coin-collector Alice Bob
+uv run coin-collector Alice Bob
 
-# Or run directly without install
-python3 -m coin_collector Alice Bob
+# Or run as a module
+uv run python -m coin_collector Alice Bob
 ```
 
 ## 🧪 Headless Demo (no terminal required)
 
-See the game render as plain text — great for verifying it works on any machine:
+See the game render as plain text — works on any machine:
 
 ```bash
-python3 demo.py
+uv run python demo.py
 ```
 
-Output looks like:
+Output:
 ```
   COIN COLLECTOR  |  Timer: 0:25  |  Coins: 12/15
   @ Alice: 3 coins  (pos: 15,7)
@@ -65,8 +66,7 @@ Output looks like:
 ## 🧪 Tests
 
 ```bash
-pip install pytest
-python3 -m pytest tests/ -v
+uv run pytest tests/ -v
 ```
 
 25 tests covering arena, player, coin, game logic, rounds, scoring, and edge cases.
@@ -102,9 +102,10 @@ Edit `coin_collector/constants.py`:
 ## 🔧 Requirements
 
 - Python 3.10+
+- [uv](https://docs.astral.sh/uv/) (recommended) or pip
 - `curses` (included with standard Python on Linux/macOS; on Windows install `windows-curses`)
 - No other dependencies for gameplay
-- `pytest` for running tests
+- `pytest` for running tests (installed via `uv sync`)
 
 ## 📝 License
 

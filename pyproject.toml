@@ -4,9 +4,20 @@ version = "1.0.0"
 description = "A multiplayer coin-collecting TUI game — ARM64 friendly, zero native deps"
 requires-python = ">=3.10"
 license = "MIT"
+dependencies = []
 
 [project.scripts]
 coin-collector = "coin_collector.__main__:main"
 
+[dependency-groups]
+dev = ["pytest>=9"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["coin_collector"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
